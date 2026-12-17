@@ -25,7 +25,27 @@ The program writes `diag_results.nc4` containing one record per observation with
 | `Analysis_Use_Flag` | 1 = used, -1 = monitored |
 | `Observation` | Observed value |
 | `Obs_Minus_Forecast_adjusted` | O−B after bias correction |
-| `Observation_Error` | Final observation error |
+| `Observation_Error` | Final observation error (0 = rejected by QC) |
+| `Prep_Use_Flag` | read_prepbufr usage code |
+| `Dominant_Sfc_Type` | 0 water, 1 land, 2 ice; +3 if the surrounding grid points differ |
+| `Wind_Factor` | 10 m wind reduction factor (`uv`, `wst`, `gst`) |
+| `V_Observation` / `V_Obs_Minus_Forecast_adjusted` | v component (`uv` only) |
+| `Observation_Subtype` | Prepbufr subtype |
+| `Station_Elevation` | Meters; 9999 and larger in the binary are set to missing |
+| `Model_Elevation` | Model terrain at the station, meters |
+| `Prep_QC_Mark` | Prepbufr quality mark |
+| `Setup_QC_Mark` | `t` only: 1 = sensible, 0 = virtual temperature |
+| `Nonlinear_QC_Var_Jb` | Nonlinear QC parameter (`t`, `ps`, `q`, `uv`) |
+| `Nonlinear_QC_Rel_Wgt` | Nonlinear QC relative weight (for `t`, precise to 0.03-0.06 only) |
+| `Errinv_Input` / `Errinv_Adjust` | Inverse obs error from prepbufr / after read_prepbufr (`q`: per g/kg) |
+| `Obs_Minus_Forecast_unadjusted` | `ps`: before the station height adjustment; `vis`, `cei`: in transformed space; others: same as adjusted |
+| `V_Obs_Minus_Forecast_unadjusted` | v component (`uv` only) |
+| `Forecast_Saturation_Spec_Hum` | Background saturation specific humidity, g/kg (`q` only) |
+
+Fields that do not apply to a variable are -9.99e9. The program stops with an
+error if the number of slots per observation is not the one written by the
+operational RTMA/URMA GSI (v2.9, v2.10), or if the file is truncated.
+It needs about 13 GB of memory for a CONUS URMA file.
 
 ## Dependencies
 

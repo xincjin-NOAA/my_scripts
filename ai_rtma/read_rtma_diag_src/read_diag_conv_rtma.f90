@@ -38,6 +38,15 @@ PROGRAM read_diag_conv
 !     write(7)'  t',nchar,nreal,ii,mype
 !     write(7)cdiagbuf(1:ii),rdiagbuf(:,1:ii)
 !
+!  Slots 1-9, 11, 12 and 14-18 mean the same for every variable. These do not:
+!     10  t: 1=sensible, 0=virtual temperature; ps,q,uv: nonlinear qc var_jb;
+!         others: -999
+!     13  nonlinear qc relative weight; t only: var_jb*1.0e6 + weight
+!     19  ps: obs-ges before the station height adjustment;
+!         vis,cei: obs-ges in transformed (g) space; others: same as 18
+!  The last two slots (nreal-1, nreal) are the dominant surface type and the
+!  model terrain at the station. See expected_nreal for the layout check.
+!
 
   use kinds, only: r_kind,r_single,i_kind
   use nc_diag_write_mod, only: nc_diag_init, nc_diag_header, nc_diag_metadata, &
@@ -73,6 +82,13 @@ PROGRAM read_diag_conv
   character ::  ch
   integer :: i,j,k,ios
   integer :: ic, iflg
+  character(3) :: cvar              ! var, left-justified
+!
+! additional output variables
+!
+  integer :: isubtype
+  real :: selv,zmod,prepqc,setupqc,varjb,rwgt,errinp,erradj,ounadj,vunadj,qsat
+  real, parameter :: elev_missing = 9999.0   ! missing station elevation in prepbufr
 
   r15887_diagfile_fmt=.true.
 
@@ -96,9 +112,15 @@ PROGRAM read_diag_conv
      read(17, ERR=999,iostat=ios,end=110) var, nchar,nreal,ii,mype
 !     write(*,*) var, nchar,nreal,ii,mype
      if (ii > 0) then
+          cvar = adjustl(var)
+          if (nreal /= expected_nreal(cvar)) then
+             write(*,*) 'ERROR: unexpected diag layout for ', cvar, ': nreal=', nreal, &
+                        ' expected ', expected_nreal(cvar)
+             stop 2
+          end if
           allocate(cdiagbuf(ii),rdiagbuf(nreal,ii),cprvstg(ii),csprvstg(ii))
-          read(17,ERR=999,iostat=ios,end=110) cdiagbuf, rdiagbuf
-          read(17)cprvstg,csprvstg
+          read(17,ERR=999,iostat=ios,end=999) cdiagbuf, rdiagbuf
+          read(17,ERR=999,iostat=ios,end=999) cprvstg,csprvstg
           do i=1,ii
              cprovider=cprvstg(i)
              csubprovider=csprvstg(i)
@@ -118,6 +140,38 @@ PROGRAM read_diag_conv
              end if
              robs1=rdiagbuf(17,i)    !  observation (K)
              rdpt1=rdiagbuf(18,i)    !  obs-ges used in analysis
+
+!           Fields whose slot or meaning depends on the variable
+             isubtype=nint(rdiagbuf(2,i))  ! observation subtype
+             selv=rdiagbuf(5,i)            ! station elevation (meters)
+             if (selv >= elev_missing) selv=missing
+             prepqc=rdiagbuf(9,i)          ! prepbufr quality mark
+             errinp=rdiagbuf(14,i)         ! prepbufr inverse obs error
+             erradj=rdiagbuf(15,i)         ! read_prepbufr inverse obs error
+             ounadj=rdiagbuf(19,i)         ! see the header notes
+             zmod=rdiagbuf(nreal,i)        ! model terrain at the station (meters)
+             rwgt=rdiagbuf(13,i)           ! nonlinear qc relative weight
+             setupqc=missing
+             varjb=missing
+             vunadj=missing
+             qsat=missing
+             select case (cvar)
+             case ('t')
+                setupqc=rdiagbuf(10,i)     ! 1=sensible, 0=virtual
+                varjb=real(nint(rdiagbuf(13,i)/1.0e3))/1.0e3
+                rwgt=real(real(rdiagbuf(13,i),r_kind)-1.0e3_r_kind*nint(rdiagbuf(13,i)/1.0e3))
+             case ('ps')
+                varjb=rdiagbuf(10,i)
+             case ('q')
+                varjb=rdiagbuf(10,i)
+                qsat=rdiagbuf(20,i)*1000.0 ! kg/kg -> g/kg
+                ounadj=ounadj*1000.0
+                errinp=errinp/1000.0       ! per kg/kg -> per g/kg
+                erradj=erradj/1000.0
+             case ('uv')
+                varjb=rdiagbuf(10,i)
+                vunadj=rdiagbuf(22,i)
+             end select
 
              stationID = cdiagbuf(i)
 
@@ -175,6 +229,7 @@ PROGRAM read_diag_conv
              if(robs1 > 1.0e8) then
                robs1=-99999.9
                ddiff=-99999.9
+               ounadj=-99999.9
              endif
          if (cprovider(1:4)=='B7Hv' .or. cprovider(5:8)=='vH7B') then !this provider name comes with strange characters
              cprovider(1:4)='B7Hv'
@@ -202,10 +257,11 @@ PROGRAM read_diag_conv
               robs1 < 0.) then
            robs1=0.10000E+10
            ddiff=0.10000E+10
+           ounadj=0.10000E+10
          end if
 
          ! Find the dominant surface type: 0 = water; 1 = land
-         if (trim(adjustl(var))=="mitm" .or. trim(adjustl(var))=="mxtm" .or. trim(adjustl(var))=="hwv") then
+         if (trim(adjustl(var))=="mit" .or. trim(adjustl(var))=="mxt" .or. trim(adjustl(var))=="hwv") then
              slm=rdiagbuf(20,i)
          else if (trim(adjustl(var))=="t" .or. trim(adjustl(var))=="ps" .or. trim(adjustl(var))=="gst" .or. trim(adjustl(var))=="vis" .or. trim(adjustl(var))=="cei" .or. trim(adjustl(var))=="wst" .or. trim(adjustl(var))=="tca") then
              slm=rdiagbuf(21,i)
@@ -255,6 +311,18 @@ PROGRAM read_diag_conv
          call nc_diag_metadata("Wind_Factor",                   factw       )
          call nc_diag_metadata("V_Observation",                 robs2       )
          call nc_diag_metadata("V_Obs_Minus_Forecast_adjusted", rdpt2       )
+         call nc_diag_metadata("Observation_Subtype",             isubtype  )
+         call nc_diag_metadata("Station_Elevation",               selv      )
+         call nc_diag_metadata("Model_Elevation",                 zmod      )
+         call nc_diag_metadata("Prep_QC_Mark",                    prepqc    )
+         call nc_diag_metadata("Setup_QC_Mark",                   setupqc   )
+         call nc_diag_metadata("Nonlinear_QC_Var_Jb",             varjb     )
+         call nc_diag_metadata("Nonlinear_QC_Rel_Wgt",            rwgt      )
+         call nc_diag_metadata("Errinv_Input",                    errinp    )
+         call nc_diag_metadata("Errinv_Adjust",                   erradj    )
+         call nc_diag_metadata("Obs_Minus_Forecast_unadjusted",   ounadj    )
+         call nc_diag_metadata("V_Obs_Minus_Forecast_unadjusted", vunadj    )
+         call nc_diag_metadata("Forecast_Saturation_Spec_Hum",    qsat      )
 
           enddo   ! i  end for one station
 
@@ -272,6 +340,25 @@ PROGRAM read_diag_conv
   STOP 0
 
 999   PRINT *,'error read in diag file. IOSTAT=',ios
-      stop
+      stop 1
+
+CONTAINS
+
+  ! Number of rdiagbuf slots written by the operational RTMA/URMA GSI (v2.9, v2.10)
+  integer function expected_nreal(v)
+    character(*), intent(in) :: v
+    select case (v)
+    case ('ps','t','wst','gst','vis','cei','tca')
+       expected_nreal = 22
+    case ('q')
+       expected_nreal = 23
+    case ('uv')
+       expected_nreal = 27
+    case ('hwv','mit','mxt')
+       expected_nreal = 21
+    case default
+       expected_nreal = -1
+    end select
+  end function expected_nreal
 
 END PROGRAM read_diag_conv
